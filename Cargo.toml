@@ -1,0 +1,11 @@
+[workspace]
+members = ["crates/*"]
+resolver = "3"
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+
+[workspace.dependencies]
+ash = { git = "https://github.com/ash-rs/ash.git", rev = "262b731dca440eba411f2abd70cbfc3c7edec0d2" }
+ash-window = { git = "https://github.com/ash-rs/ash.git", rev = "262b731dca440eba411f2abd70cbfc3c7edec0d2" }

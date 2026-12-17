@@ -1,0 +1,7 @@
+[package]
+name = "vulfe_sandbox"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+vulfe_renderer = { path = "../renderer" }

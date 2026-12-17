@@ -1,0 +1,8 @@
+[package]
+name = "vulfe_renderer"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+ash.workspace = true
+ash-window.workspace = true
