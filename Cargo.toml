@@ -9,3 +9,9 @@ edition = "2024"
 [workspace.dependencies]
 ash = { git = "https://github.com/ash-rs/ash.git", rev = "262b731dca440eba411f2abd70cbfc3c7edec0d2" }
 ash-window = { git = "https://github.com/ash-rs/ash.git", rev = "262b731dca440eba411f2abd70cbfc3c7edec0d2" }
+winit = "0.30"
+raw-window-handle = "0.6"
+bytemuck = { version = "1", features = ["derive"] }
+glam = { version = "0.29", features = ["bytemuck"] }
+tobj = "4"
+image = "0.25"
