@@ -1,0 +1,10 @@
+[package]
+name = "vulfe_assets"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+bytemuck.workspace = true
+glam.workspace = true
+tobj.workspace = true
+gltf = "1.4.1"

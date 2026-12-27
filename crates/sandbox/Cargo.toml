@@ -5,5 +5,6 @@ edition.workspace = true
 
 [dependencies]
 vulfe_renderer = { path = "../renderer" }
+vulfe_assets = { path = "../assets" }
 winit.workspace = true
 glam.workspace = true

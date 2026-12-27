@@ -1,9 +1,10 @@
 use ash::vk;
 use std::mem::offset_of;
+use vulfe_assets::Vertex;
 
 use crate::{
     VulkanContext,
-    resources::{PushConstants, Texture, Vertex},
+    resources::{PushConstants, Texture},
 };
 
 const MAX_TEXTURES: u32 = 1024;

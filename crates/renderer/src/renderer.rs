@@ -1,11 +1,14 @@
 use ash::vk;
 use glam::{Mat4, Vec4};
+use vulfe_assets::{MeshData, TextureData, types::ModelPart};
 
 use crate::{
     VulkanContext,
     allocator::{AllocatedBuffer, VulkanAllocator},
     pipeline::PipelineState,
-    resources::{FrameData, MeshBuffer, PushConstants, Texture, load_ktx_texture, load_mesh},
+    resources::{
+        FrameData, MeshBuffer, PushConstants, Texture, create_mesh_buffer, create_texture,
+    },
     swapchain::SwapchainState,
 };
 
@@ -16,6 +19,13 @@ pub struct MeshHandle(pub usize);
 
 #[derive(Clone, Copy, Debug)]
 pub struct TextureHandle(pub u32);
+
+#[derive(Clone, Copy, Debug)]
+pub struct ModelHandle(pub usize);
+
+pub struct Model {
+    pub parts: Vec<(MeshHandle, TextureHandle)>,
+}
 
 pub struct DrawItem {
     pub mesh: MeshHandle,
@@ -39,6 +49,7 @@ pub struct Renderer {
     pub render_complete_semaphores: Vec<vk::Semaphore>,
     pub meshes: Vec<MeshBuffer>,
     pub textures: Vec<Texture>,
+    pub models: Vec<Model>,
     pub frame_data_buffers: [ShaderDataBuffer; MAX_FRAMES_IN_FLIGHT],
     pub pipeline: PipelineState,
     pub frame_index: usize,
@@ -97,6 +108,7 @@ impl Renderer {
         let pipeline = PipelineState::new(&ctx, swapchain.image_format, swapchain.depth_format);
         let meshes = Vec::new();
         let textures = Vec::new();
+        let models = Vec::new();
 
         Self {
             ctx,
@@ -109,6 +121,7 @@ impl Renderer {
             render_complete_semaphores,
             meshes,
             textures,
+            models,
             frame_data_buffers,
             pipeline,
             frame_index: 0,
@@ -116,18 +129,39 @@ impl Renderer {
         }
     }
 
-    pub fn load_obj(&mut self, path: &str) -> MeshHandle {
-        let mesh = load_mesh(&self.ctx, &self.allocator, path);
+    pub fn upload_mesh(&mut self, data: &MeshData) -> MeshHandle {
+        let mesh = create_mesh_buffer(&self.ctx, &self.allocator, data);
         self.meshes.push(mesh);
         MeshHandle(self.meshes.len() - 1)
     }
 
-    pub fn load_ktx(&mut self, path: &str) -> TextureHandle {
-        let tex = load_ktx_texture(&self.ctx, &self.allocator, self.command_pool, path);
+    pub fn upload_texture(&mut self, data: &TextureData) -> TextureHandle {
+        let tex = create_texture(&self.ctx, &self.allocator, self.command_pool, data);
         let slot = self.textures.len() as u32;
         self.pipeline.write_texture(&self.ctx, slot, &tex);
         self.textures.push(tex);
         TextureHandle(slot)
+    }
+
+    pub fn upload_model(&mut self, parts: &[ModelPart]) -> ModelHandle {
+        let gpu_parts = parts
+            .iter()
+            .map(|part| {
+                let mesh = self.upload_mesh(&part.mesh);
+                let tex = match &part.base_color {
+                    Some(t) => self.upload_texture(t),
+                    None => TextureHandle(0),
+                };
+                (mesh, tex)
+            })
+            .collect();
+
+        self.models.push(Model { parts: gpu_parts });
+        ModelHandle(self.models.len() - 1)
+    }
+
+    pub fn model_parts(&self, handle: ModelHandle) -> &[(MeshHandle, TextureHandle)] {
+        &self.models[handle.0].parts
     }
 
     pub fn render_frame(&mut self, width: u32, height: u32, view: Mat4, draw_list: &[DrawItem]) {
@@ -173,8 +207,11 @@ impl Renderer {
         }
 
         let aspect = self.swapchain.extent.width as f32 / self.swapchain.extent.height as f32;
+        let mut projection = Mat4::perspective_rh(45_f32.to_radians(), aspect, 0.1, 32.0);
+        projection.y_axis.y *= -1.0;
+
         let frame_data = FrameData {
-            projection: Mat4::perspective_rh(45_f32.to_radians(), aspect, 0.1, 32.0),
+            projection,
             view,
             light_pos: Vec4::new(0.0, -10.0, 10.0, 0.0),
         };

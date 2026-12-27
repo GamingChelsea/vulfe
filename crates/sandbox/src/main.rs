@@ -1,6 +1,7 @@
 use std::time::Instant;
 
 use glam::{Mat4, Quat, Vec3};
+use vulfe_assets::{ktx::load_ktx, load_model, obj::load_obj};
 use vulfe_renderer::{DrawItem, MeshHandle, Renderer, TextureHandle, VulkanContext};
 use winit::{
     application::ApplicationHandler,
@@ -12,8 +13,7 @@ use winit::{
 };
 
 struct SceneObject {
-    mesh: MeshHandle,
-    texture: TextureHandle,
+    parts: Vec<(MeshHandle, TextureHandle)>,
     position: Vec3,
     rotation: Vec3,
 }
@@ -44,23 +44,31 @@ impl ApplicationHandler for App {
         let mut renderer = Renderer::new(ctx, size.width, size.height);
 
         // Scene loading
-        let suzanne = renderer.load_obj("assets/suzanne.obj");
+        let suzanne = renderer.upload_mesh(&load_obj("assets/suzanne.obj"));
+
         let textures = [
-            renderer.load_ktx("assets/suzanne0.ktx"),
-            renderer.load_ktx("assets/suzanne1.ktx"),
-            renderer.load_ktx("assets/suzanne2.ktx"),
+            renderer.upload_texture(&load_ktx("assets/suzanne0.ktx")),
+            renderer.upload_texture(&load_ktx("assets/suzanne1.ktx")),
+            renderer.upload_texture(&load_ktx("assets/suzanne2.ktx")),
         ];
+
+        let helmet = renderer.upload_model(&load_model("assets/DamagedHelmet.glb"));
 
         self.objects = textures
             .into_iter()
             .enumerate()
             .map(|(i, texture)| SceneObject {
-                mesh: suzanne,
-                texture,
-                position: Vec3::new((i as f32 - 1.0) * 3.0, 0.0, 0.0),
+                parts: vec![(suzanne, texture)],
+                position: Vec3::new((i as f32 - 1.0) * 3.0, 1.0, 0.0),
                 rotation: Vec3::ZERO,
             })
             .collect();
+
+        self.objects.push(SceneObject {
+            parts: renderer.model_parts(helmet).to_vec(),
+            position: Vec3::new(0.0, -1.0, 0.0),
+            rotation: Vec3::ZERO,
+        });
 
         self.window = Some(window);
         self.renderer = Some(renderer);
@@ -118,10 +126,10 @@ impl ApplicationHandler for App {
                 let count = self.objects.len().max(1);
                 match event.logical_key.as_ref() {
                     Key::Character("+") => {
-                        self.selected = (self.selected + 1) % 3;
+                        self.selected = (self.selected + 1) % count;
                     }
                     Key::Character("-") => {
-                        self.selected = (self.selected + count - 1) % 3;
+                        self.selected = (self.selected + count - 1) % count;
                     }
                     Key::Named(NamedKey::Escape) => event_loop.exit(),
                     _ => {}
@@ -135,19 +143,21 @@ impl ApplicationHandler for App {
                     let draw_list: Vec<DrawItem> = self
                         .objects
                         .iter()
-                        .map(|obj| {
+                        .flat_map(|obj| {
                             let rot = Quat::from_euler(
                                 glam::EulerRot::XYZ,
                                 obj.rotation.x,
                                 obj.rotation.y,
                                 obj.rotation.z,
                             );
-                            DrawItem {
-                                mesh: obj.mesh,
-                                texture: obj.texture,
-                                transform: Mat4::from_translation(obj.position)
-                                    * Mat4::from_quat(rot),
-                            }
+                            let transform =
+                                Mat4::from_translation(obj.position) * Mat4::from_quat(rot);
+
+                            obj.parts.iter().map(move |&(mesh, texture)| DrawItem {
+                                mesh,
+                                texture,
+                                transform,
+                            })
                         })
                         .collect();
 
