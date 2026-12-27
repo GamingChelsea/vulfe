@@ -1,15 +1,27 @@
 use ash::vk;
-use glam::{EulerRot, Mat4, Quat, Vec3};
+use glam::{Mat4, Vec4};
 
 use crate::{
     VulkanContext,
     allocator::{AllocatedBuffer, VulkanAllocator},
     pipeline::PipelineState,
-    resources::{MeshBuffer, ShaderData, Texture, load_ktx_texture, load_mesh},
+    resources::{FrameData, MeshBuffer, PushConstants, Texture, load_ktx_texture, load_mesh},
     swapchain::SwapchainState,
 };
 
 pub const MAX_FRAMES_IN_FLIGHT: usize = 2;
+
+#[derive(Clone, Copy, Debug)]
+pub struct MeshHandle(pub usize);
+
+#[derive(Clone, Copy, Debug)]
+pub struct TextureHandle(pub u32);
+
+pub struct DrawItem {
+    pub mesh: MeshHandle,
+    pub texture: TextureHandle,
+    pub transform: glam::Mat4,
+}
 
 pub struct ShaderDataBuffer {
     pub buffer: AllocatedBuffer,
@@ -25,15 +37,12 @@ pub struct Renderer {
     pub fences: [vk::Fence; MAX_FRAMES_IN_FLIGHT],
     pub image_acquired_semaphores: [vk::Semaphore; MAX_FRAMES_IN_FLIGHT],
     pub render_complete_semaphores: Vec<vk::Semaphore>,
-    pub mesh: MeshBuffer,
-    pub textures: [Texture; 3],
-    pub shader_data_buffers: [ShaderDataBuffer; MAX_FRAMES_IN_FLIGHT],
+    pub meshes: Vec<MeshBuffer>,
+    pub textures: Vec<Texture>,
+    pub frame_data_buffers: [ShaderDataBuffer; MAX_FRAMES_IN_FLIGHT],
     pub pipeline: PipelineState,
     pub frame_index: usize,
     pub update_swapchain: bool,
-    pub shader_data: ShaderData,
-    pub cam_pos: Vec3,
-    pub object_rotations: [Vec3; 3],
 }
 
 impl Renderer {
@@ -69,17 +78,10 @@ impl Renderer {
             .map(|_| unsafe { ctx.device.create_semaphore(&sem_ci, None) }.unwrap())
             .collect();
 
-        let mesh = load_mesh(&ctx, &allocator, "assets/suzanne.obj");
-        let textures = [
-            load_ktx_texture(&ctx, &allocator, command_pool, "assets/suzanne0.ktx"),
-            load_ktx_texture(&ctx, &allocator, command_pool, "assets/suzanne1.ktx"),
-            load_ktx_texture(&ctx, &allocator, command_pool, "assets/suzanne2.ktx"),
-        ];
-
-        let shader_data_buffers = std::array::from_fn(|_| {
+        let frame_data_buffers = std::array::from_fn(|_| {
             let buffer = allocator.create_buffer(
                 &ctx.device,
-                std::mem::size_of::<ShaderData>() as vk::DeviceSize,
+                std::mem::size_of::<FrameData>() as vk::DeviceSize,
                 vk::BufferUsageFlags::SHADER_DEVICE_ADDRESS,
                 crate::allocator::MemoryLocation::CpuToGpu,
                 true,
@@ -92,12 +94,9 @@ impl Renderer {
             }
         });
 
-        let pipeline = PipelineState::new(
-            &ctx,
-            &textures,
-            swapchain.image_format,
-            swapchain.depth_format,
-        );
+        let pipeline = PipelineState::new(&ctx, swapchain.image_format, swapchain.depth_format);
+        let meshes = Vec::new();
+        let textures = Vec::new();
 
         Self {
             ctx,
@@ -108,19 +107,30 @@ impl Renderer {
             fences,
             image_acquired_semaphores,
             render_complete_semaphores,
-            mesh,
+            meshes,
             textures,
-            shader_data_buffers,
+            frame_data_buffers,
             pipeline,
             frame_index: 0,
             update_swapchain: false,
-            shader_data: ShaderData::default(),
-            cam_pos: Vec3::new(0.0, 0.0, -6.0),
-            object_rotations: [Vec3::ZERO; 3],
         }
     }
 
-    pub fn render_frame(&mut self, width: u32, height: u32) {
+    pub fn load_obj(&mut self, path: &str) -> MeshHandle {
+        let mesh = load_mesh(&self.ctx, &self.allocator, path);
+        self.meshes.push(mesh);
+        MeshHandle(self.meshes.len() - 1)
+    }
+
+    pub fn load_ktx(&mut self, path: &str) -> TextureHandle {
+        let tex = load_ktx_texture(&self.ctx, &self.allocator, self.command_pool, path);
+        let slot = self.textures.len() as u32;
+        self.pipeline.write_texture(&self.ctx, slot, &tex);
+        self.textures.push(tex);
+        TextureHandle(slot)
+    }
+
+    pub fn render_frame(&mut self, width: u32, height: u32, view: Mat4, draw_list: &[DrawItem]) {
         if width == 0 || height == 0 {
             return;
         }
@@ -163,20 +173,17 @@ impl Renderer {
         }
 
         let aspect = self.swapchain.extent.width as f32 / self.swapchain.extent.height as f32;
-        self.shader_data.projection = Mat4::perspective_rh(45_f32.to_radians(), aspect, 0.1, 32.0);
-        self.shader_data.view = Mat4::from_translation(self.cam_pos);
-        for i in 0..3 {
-            let pos = Vec3::new((i as f32 - 1.0) * 3.0, 0.0, 0.0);
-            let r = self.object_rotations[i];
-            let rot = Quat::from_euler(EulerRot::XYZ, r.x, r.y, r.z);
-            self.shader_data.model[i] = Mat4::from_translation(pos) * Mat4::from_quat(rot);
-        }
+        let frame_data = FrameData {
+            projection: Mat4::perspective_rh(45_f32.to_radians(), aspect, 0.1, 32.0),
+            view,
+            light_pos: Vec4::new(0.0, -10.0, 10.0, 0.0),
+        };
 
-        let bytes = bytemuck::bytes_of(&self.shader_data);
+        let bytes = bytemuck::bytes_of(&frame_data);
         unsafe {
             std::ptr::copy_nonoverlapping(
                 bytes.as_ptr(),
-                self.shader_data_buffers[fi].buffer.mapped_ptr,
+                self.frame_data_buffers[fi].buffer.mapped_ptr,
                 bytes.len(),
             );
         }
@@ -294,25 +301,39 @@ impl Renderer {
                 &[self.pipeline.descriptor_set],
                 &[],
             );
-            self.ctx
-                .device
-                .cmd_bind_vertex_buffers(cb, 0, &[self.mesh.buffer.buffer], &[0]);
-            self.ctx.device.cmd_bind_index_buffer(
-                cb,
-                self.mesh.buffer.buffer,
-                self.mesh.index_offset,
-                vk::IndexType::UINT16,
-            );
-            self.ctx.device.cmd_push_constants(
-                cb,
-                self.pipeline.pipeline_layout,
-                vk::ShaderStageFlags::VERTEX,
-                0,
-                bytemuck::bytes_of(&self.shader_data_buffers[fi].device_address),
-            );
-            self.ctx
-                .device
-                .cmd_draw_indexed(cb, self.mesh.index_count, 3, 0, 0, 0);
+
+            for item in draw_list {
+                let mesh = &self.meshes[item.mesh.0];
+
+                self.ctx
+                    .device
+                    .cmd_bind_vertex_buffers(cb, 0, &[mesh.buffer.buffer], &[0]);
+                self.ctx.device.cmd_bind_index_buffer(
+                    cb,
+                    mesh.buffer.buffer,
+                    mesh.index_offset,
+                    vk::IndexType::UINT32,
+                );
+
+                let pc = PushConstants {
+                    model: item.transform,
+                    frame: self.frame_data_buffers[fi].device_address,
+                    texture_index: item.texture.0,
+                    _pad: 0,
+                };
+                self.ctx.device.cmd_push_constants(
+                    cb,
+                    self.pipeline.pipeline_layout,
+                    vk::ShaderStageFlags::VERTEX,
+                    0,
+                    bytemuck::bytes_of(&pc),
+                );
+
+                self.ctx
+                    .device
+                    .cmd_draw_indexed(cb, mesh.index_count, 1, 0, 0, 0);
+            }
+
             self.ctx.device.cmd_end_rendering(cb);
 
             let barrier_present = [vk::ImageMemoryBarrier2::default()
@@ -401,13 +422,14 @@ impl Drop for Renderer {
                     .device
                     .destroy_semaphore(self.image_acquired_semaphores[i], None);
                 self.allocator
-                    .destroy_buffer(&self.ctx.device, &self.shader_data_buffers[i].buffer);
+                    .destroy_buffer(&self.ctx.device, &self.frame_data_buffers[i].buffer);
             }
             for &sem in &self.render_complete_semaphores {
                 self.ctx.device.destroy_semaphore(sem, None);
             }
-            self.allocator
-                .destroy_buffer(&self.ctx.device, &self.mesh.buffer);
+            for m in &self.meshes {
+                self.allocator.destroy_buffer(&self.ctx.device, &m.buffer);
+            }
             for tex in &self.textures {
                 self.ctx.device.destroy_image_view(tex.view, None);
                 self.ctx.device.destroy_sampler(tex.sampler, None);

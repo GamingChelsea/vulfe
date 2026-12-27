@@ -1,11 +1,16 @@
 use std::ffi::CStr;
 
-use ash::vk;
+use ash::{Entry, vk};
 use raw_window_handle::{HasDisplayHandle, HasWindowHandle};
 use winit::window::Window;
 
+#[cfg(debug_assertions)]
+const VALIDATION_LAYERS: [&CStr; 1] = [c"VK_LAYER_KHRONOS_validation"];
+#[cfg(not(debug_assertions))]
+const VALIDATION_LAYERS: [&CStr; 0] = [];
+
 pub struct VulkanContext {
-    pub _entry: ash::Entry,
+    pub entry: ash::Entry,
     pub instance: ash::Instance,
     pub surface_loader: ash::khr::surface::Instance,
     pub surface: vk::SurfaceKHR,
@@ -22,6 +27,9 @@ impl VulkanContext {
         let app_name = c"Vulfe";
         let app_info = vk::ApplicationInfo::default()
             .application_name(app_name)
+            .application_version(vk::make_api_version(0, 1, 0, 0))
+            .engine_name(c"Vulfe")
+            .engine_version(vk::make_api_version(0, 1, 0, 0))
             .api_version(vk::API_VERSION_1_4);
 
         let display_handle = window.display_handle().expect("No display handle").as_raw();
@@ -29,8 +37,21 @@ impl VulkanContext {
 
         let extension_names = ash_window::enumerate_required_extensions(display_handle)
             .expect("Failed to enumerate required surface extensions");
+
+        // Layers
+        #[cfg(debug_assertions)]
+        if !Self::check_validation_layer_support(&entry) {
+            panic!("Validation Layer requested but not available for this system")
+        }
+
+        let layer_names_raw: Vec<*const std::ffi::c_char> = VALIDATION_LAYERS
+            .iter()
+            .map(|raw_map| raw_map.as_ptr())
+            .collect();
+
         let instance_ci = vk::InstanceCreateInfo::default()
             .application_info(&app_info)
+            .enabled_layer_names(&layer_names_raw)
             .enabled_extension_names(extension_names);
 
         let instance = unsafe { entry.create_instance(&instance_ci, None) }
@@ -95,7 +116,8 @@ impl VulkanContext {
         let mut vk12_features = vk::PhysicalDeviceVulkan12Features::default()
             .descriptor_indexing(true)
             .shader_sampled_image_array_non_uniform_indexing(true)
-            .descriptor_binding_variable_descriptor_count(true)
+            .descriptor_binding_partially_bound(true) // NEU
+            .descriptor_binding_sampled_image_update_after_bind(true) // NEU
             .runtime_descriptor_array(true)
             .buffer_device_address(true);
 
@@ -118,7 +140,7 @@ impl VulkanContext {
         let queue = unsafe { device.get_device_queue(queue_family_index, 0) };
 
         Self {
-            _entry: entry,
+            entry: entry,
             instance,
             surface_loader,
             surface,
@@ -135,5 +157,24 @@ impl VulkanContext {
             self.device.destroy_device(None);
             self.instance.destroy_instance(None);
         }
+    }
+
+    fn check_validation_layer_support(entry: &Entry) -> bool {
+        let available_layers = unsafe {
+            entry
+                .enumerate_instance_layer_properties()
+                .expect("enumerate_instance_layer_properties failed")
+        };
+
+        for required in VALIDATION_LAYERS {
+            let found = available_layers.iter().any(|layer| {
+                let name = unsafe { CStr::from_ptr(layer.layer_name.as_ptr()) };
+                name == required
+            });
+            if !found {
+                return false;
+            }
+        }
+        true
     }
 }

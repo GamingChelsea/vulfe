@@ -17,26 +17,19 @@ pub struct Vertex {
 
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]
-pub struct ShaderData {
+pub struct FrameData {
     pub projection: Mat4,
     pub view: Mat4,
-    pub model: [Mat4; 3],
     pub light_pos: Vec4,
-    pub selected: u32,
-    pub _pad: [u32; 3],
 }
 
-impl Default for ShaderData {
-    fn default() -> Self {
-        Self {
-            projection: Mat4::IDENTITY,
-            view: Mat4::IDENTITY,
-            model: [Mat4::IDENTITY; 3],
-            light_pos: Vec4::new(0.0, -10.0, 10.0, 0.0),
-            selected: 1,
-            _pad: [0; 3],
-        }
-    }
+#[repr(C)]
+#[derive(Clone, Copy, Pod, Zeroable)]
+pub struct PushConstants {
+    pub model: Mat4,
+    pub frame: u64,
+    pub texture_index: u32,
+    pub _pad: u32,
 }
 
 pub struct MeshBuffer {
@@ -81,7 +74,7 @@ pub fn load_mesh(ctx: &VulkanContext, allocator: &VulkanAllocator, path: &str) -
             ],
             uv: [mesh.texcoords[i * 2], 1.0 - mesh.texcoords[i * 2 + 1]],
         });
-        indices.push(indices.len() as u16);
+        indices.push(indices.len() as u32);
     }
 
     let v_bytes = bytemuck::cast_slice(&vertices);
@@ -251,7 +244,7 @@ pub fn load_ktx_texture(
             base_mip_level: 0,
             level_count: mip_count,
             base_array_layer: 0,
-            layer_count: 0,
+            layer_count: 1,
         })];
     let dep_dst = vk::DependencyInfo::default().image_memory_barriers(&barrier_to_dst);
     unsafe { ctx.device.cmd_pipeline_barrier2(cb, &dep_dst) };

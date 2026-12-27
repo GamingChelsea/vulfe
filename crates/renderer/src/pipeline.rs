@@ -3,8 +3,10 @@ use std::mem::offset_of;
 
 use crate::{
     VulkanContext,
-    resources::{Texture, Vertex},
+    resources::{PushConstants, Texture, Vertex},
 };
+
+const MAX_TEXTURES: u32 = 1024;
 
 pub struct PipelineState {
     pub descriptor_set_layout: vk::DescriptorSetLayout,
@@ -16,25 +18,21 @@ pub struct PipelineState {
 }
 
 impl PipelineState {
-    pub fn new(
-        ctx: &VulkanContext,
-        textures: &[Texture],
-        color_format: vk::Format,
-        depth_format: vk::Format,
-    ) -> Self {
-        let tex_count = textures.len() as u32;
-
-        let binding_flags = [vk::DescriptorBindingFlags::VARIABLE_DESCRIPTOR_COUNT];
+    pub fn new(ctx: &VulkanContext, color_format: vk::Format, depth_format: vk::Format) -> Self {
+        let binding_flags = [vk::DescriptorBindingFlags::PARTIALLY_BOUND
+            | vk::DescriptorBindingFlags::UPDATE_AFTER_BIND];
         let mut binding_flags_ci =
             vk::DescriptorSetLayoutBindingFlagsCreateInfo::default().binding_flags(&binding_flags);
 
         let bindings = [vk::DescriptorSetLayoutBinding::default()
             .binding(0)
             .descriptor_type(vk::DescriptorType::COMBINED_IMAGE_SAMPLER)
-            .descriptor_count(tex_count)
+            .descriptor_count(MAX_TEXTURES)
             .stage_flags(vk::ShaderStageFlags::FRAGMENT)];
 
-        let mut layout_ci = vk::DescriptorSetLayoutCreateInfo::default().bindings(&bindings);
+        let mut layout_ci = vk::DescriptorSetLayoutCreateInfo::default()
+            .bindings(&bindings)
+            .flags(vk::DescriptorSetLayoutCreateFlags::UPDATE_AFTER_BIND_POOL);
         layout_ci.p_next = (&raw mut binding_flags_ci).cast();
 
         let descriptor_set_layout =
@@ -43,41 +41,21 @@ impl PipelineState {
 
         let pool_sizes = [vk::DescriptorPoolSize::default()
             .ty(vk::DescriptorType::COMBINED_IMAGE_SAMPLER)
-            .descriptor_count(tex_count)];
+            .descriptor_count(MAX_TEXTURES)];
         let pool_ci = vk::DescriptorPoolCreateInfo::default()
             .max_sets(1)
-            .pool_sizes(&pool_sizes);
+            .pool_sizes(&pool_sizes)
+            .flags(vk::DescriptorPoolCreateFlags::UPDATE_AFTER_BIND);
         let descriptor_pool = unsafe { ctx.device.create_descriptor_pool(&pool_ci, None) }
             .expect("Failed to create descriptor pool");
 
-        let counts = [tex_count];
-        let mut var_count_ai = vk::DescriptorSetVariableDescriptorCountAllocateInfo::default()
-            .descriptor_counts(&counts);
         let set_layouts = [descriptor_set_layout];
-        let mut alloc_info = vk::DescriptorSetAllocateInfo::default()
+        let alloc_info = vk::DescriptorSetAllocateInfo::default()
             .descriptor_pool(descriptor_pool)
             .set_layouts(&set_layouts);
-        alloc_info.p_next = (&raw mut var_count_ai).cast();
 
         let descriptor_set = unsafe { ctx.device.allocate_descriptor_sets(&alloc_info) }
             .expect("Failed to allocate descriptor set")[0];
-
-        let image_infos: Vec<vk::DescriptorImageInfo> = textures
-            .iter()
-            .map(|t| {
-                vk::DescriptorImageInfo::default()
-                    .sampler(t.sampler)
-                    .image_view(t.view)
-                    .image_layout(vk::ImageLayout::READ_ONLY_OPTIMAL)
-            })
-            .collect();
-
-        let write_desc = [vk::WriteDescriptorSet::default()
-            .dst_set(descriptor_set)
-            .dst_binding(0)
-            .descriptor_type(vk::DescriptorType::COMBINED_IMAGE_SAMPLER)
-            .image_info(&image_infos)];
-        unsafe { ctx.device.update_descriptor_sets(&write_desc, &[]) };
 
         let spv_bytes =
             std::fs::read("assets/shader.spv").expect("Failed to read assets/shader.spv");
@@ -92,7 +70,7 @@ impl PipelineState {
         let push_ranges = [vk::PushConstantRange::default()
             .stage_flags(vk::ShaderStageFlags::VERTEX)
             .offset(0)
-            .size(std::mem::size_of::<vk::DeviceAddress>() as u32)];
+            .size(std::mem::size_of::<PushConstants>() as u32)];
 
         let pipeline_layout_ci = vk::PipelineLayoutCreateInfo::default()
             .set_layouts(&set_layouts)
@@ -196,6 +174,20 @@ impl PipelineState {
             pipeline_layout,
             pipeline,
         }
+    }
+
+    pub fn write_texture(&self, ctx: &VulkanContext, slot: u32, tex: &Texture) {
+        let image_info = [vk::DescriptorImageInfo::default()
+            .sampler(tex.sampler)
+            .image_view(tex.view)
+            .image_layout(vk::ImageLayout::READ_ONLY_OPTIMAL)];
+        let write = [vk::WriteDescriptorSet::default()
+            .dst_set(self.descriptor_set)
+            .dst_binding(0)
+            .dst_array_element(slot)
+            .descriptor_type(vk::DescriptorType::COMBINED_IMAGE_SAMPLER)
+            .image_info(&image_info)];
+        unsafe { ctx.device.update_descriptor_sets(&write, &[]) };
     }
 
     pub fn destroy(&self, ctx: &VulkanContext) {

@@ -1,6 +1,7 @@
 use std::time::Instant;
 
-use vulfe_renderer::{Renderer, VulkanContext};
+use glam::{Mat4, Quat, Vec3};
+use vulfe_renderer::{DrawItem, MeshHandle, Renderer, TextureHandle, VulkanContext};
 use winit::{
     application::ApplicationHandler,
     dpi::LogicalSize,
@@ -10,9 +11,19 @@ use winit::{
     window::Window,
 };
 
+struct SceneObject {
+    mesh: MeshHandle,
+    texture: TextureHandle,
+    position: Vec3,
+    rotation: Vec3,
+}
+
 struct App {
     window: Option<Window>,
     renderer: Option<Renderer>,
+    objects: Vec<SceneObject>,
+    cam_pos: Vec3,
+    selected: usize,
     left_mouse_down: bool,
     last_cursor_pos: Option<(f64, f64)>,
     last_time: Instant,
@@ -30,7 +41,27 @@ impl ApplicationHandler for App {
             .expect("Failed to crate window");
         let size = window.inner_size();
         let ctx = VulkanContext::new(&window);
-        let renderer = Renderer::new(ctx, size.width, size.height);
+        let mut renderer = Renderer::new(ctx, size.width, size.height);
+
+        // Scene loading
+        let suzanne = renderer.load_obj("assets/suzanne.obj");
+        let textures = [
+            renderer.load_ktx("assets/suzanne0.ktx"),
+            renderer.load_ktx("assets/suzanne1.ktx"),
+            renderer.load_ktx("assets/suzanne2.ktx"),
+        ];
+
+        self.objects = textures
+            .into_iter()
+            .enumerate()
+            .map(|(i, texture)| SceneObject {
+                mesh: suzanne,
+                texture,
+                position: Vec3::new((i as f32 - 1.0) * 3.0, 0.0, 0.0),
+                rotation: Vec3::ZERO,
+            })
+            .collect();
+
         self.window = Some(window);
         self.renderer = Some(renderer);
         self.last_time = Instant::now()
@@ -65,45 +96,63 @@ impl ApplicationHandler for App {
             }
             WindowEvent::CursorMoved { position, .. } => {
                 if self.left_mouse_down {
-                    if let (Some((lx, ly)), Some(renderer)) =
-                        (self.last_cursor_pos, &mut self.renderer)
-                    {
+                    if let Some((lx, ly)) = self.last_cursor_pos {
                         let dx = (position.x - lx) as f32;
                         let dy = (position.y - ly) as f32;
-                        let sel = renderer.shader_data.selected as usize;
-                        renderer.object_rotations[sel].x -= dy * elapsed;
-                        renderer.object_rotations[sel].y += dx * elapsed;
+                        if let Some(obj) = self.objects.get_mut(self.selected) {
+                            obj.rotation.x -= dy * elapsed;
+                            obj.rotation.y += dx * elapsed;
+                        }
                     }
                     self.last_cursor_pos = Some((position.x, position.y));
                 }
             }
             WindowEvent::MouseWheel { delta, .. } => {
-                if let Some(renderer) = &mut self.renderer {
-                    let scroll_y = match delta {
-                        MouseScrollDelta::LineDelta(_, y) => y,
-                        MouseScrollDelta::PixelDelta(p) => p.y as f32 * 0.1,
-                    };
-                    renderer.cam_pos.z += scroll_y * elapsed * 10.0;
-                }
+                let scroll_y = match delta {
+                    MouseScrollDelta::LineDelta(_, y) => y,
+                    MouseScrollDelta::PixelDelta(p) => p.y as f32 * 0.1,
+                };
+                self.cam_pos.z += scroll_y * elapsed * 10.0;
             }
             WindowEvent::KeyboardInput { event, .. } if event.state == ElementState::Pressed => {
-                if let Some(renderer) = &mut self.renderer {
-                    match event.logical_key.as_ref() {
-                        Key::Character("+") => {
-                            renderer.shader_data.selected = (renderer.shader_data.selected + 1) % 3;
-                        }
-                        Key::Character("-") => {
-                            renderer.shader_data.selected = (renderer.shader_data.selected + 2) % 3;
-                        }
-                        Key::Named(NamedKey::Escape) => event_loop.exit(),
-                        _ => {}
+                let count = self.objects.len().max(1);
+                match event.logical_key.as_ref() {
+                    Key::Character("+") => {
+                        self.selected = (self.selected + 1) % 3;
                     }
+                    Key::Character("-") => {
+                        self.selected = (self.selected + count - 1) % 3;
+                    }
+                    Key::Named(NamedKey::Escape) => event_loop.exit(),
+                    _ => {}
                 }
             }
             WindowEvent::RedrawRequested => {
                 if let (Some(window), Some(renderer)) = (&self.window, &mut self.renderer) {
                     let size = window.inner_size();
-                    renderer.render_frame(size.width, size.height);
+                    let view = Mat4::from_translation(self.cam_pos);
+
+                    let draw_list: Vec<DrawItem> = self
+                        .objects
+                        .iter()
+                        .map(|obj| {
+                            let rot = Quat::from_euler(
+                                glam::EulerRot::XYZ,
+                                obj.rotation.x,
+                                obj.rotation.y,
+                                obj.rotation.z,
+                            );
+                            DrawItem {
+                                mesh: obj.mesh,
+                                texture: obj.texture,
+                                transform: Mat4::from_translation(obj.position)
+                                    * Mat4::from_quat(rot),
+                            }
+                        })
+                        .collect();
+
+                    renderer.render_frame(size.width, size.height, view, &draw_list);
+
                     self.frame_count += 1;
                     if let Some(limit) = self.exit_after_frames {
                         if self.frame_count >= limit {
@@ -140,6 +189,9 @@ fn main() {
     let mut app = App {
         window: None,
         renderer: None,
+        objects: Vec::new(),
+        cam_pos: Vec3::new(0.0, 0.0, -6.0),
+        selected: 1,
         left_mouse_down: false,
         last_cursor_pos: None,
         last_time: Instant::now(),

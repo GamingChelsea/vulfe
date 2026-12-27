@@ -1,3 +1,21 @@
+struct FrameData
+{
+    float4x4 projection;
+    float4x4 view;
+    float4 lightPos;
+};
+
+struct PushConstants
+{
+    float4x4 model;
+    FrameData *frame;
+    uint32_t textureIndex;
+    uint32_t _pad;
+};
+
+[[vk::push_constant]]
+PushConstants pc;
+
 struct VSInput
 {
     float3 Pos;
@@ -7,38 +25,29 @@ struct VSInput
 
 Sampler2D textures[];
 
-struct ShaderData
-{
-    float4x4 projection;
-    float4x4 view;
-    float4x4 model[3];
-    float4 lightPos;
-    uint32_t selected;
-};
-
 struct VSOutput
 {
     float4 Pos : SV_Position;
     float3 Normal;
     float2 UV;
-    float3 Factor;
     float3 LightVec;
     float3 ViewVec;
-    uint32_t InstanceIndex;
+    nointerpolation uint32_t TextureIndex;
 };
 
 [shader("vertex")]
-VSOutput main(VSInput input, uniform ShaderData *shaderData, uint instanceIndex: SV_VulkanInstanceID)
+VSOutput main(VSInput input)
 {
     VSOutput output;
-    float4x4 modelMat = shaderData->model[instanceIndex];
-    output.Normal = mul((float3x3)mul(shaderData->view, modelMat), input.Normal);
+    float4x4 viewModel = mul(pc.frame->view, pc.model);
+
+    output.Normal = mul((float3x3)viewModel, input.Normal);
     output.UV = input.UV;
-    output.Pos = mul(shaderData->projection, mul(shaderData->view, mul(modelMat, float4(input.Pos.xyz, 1.0))));
-    output.Factor = (shaderData->selected == instanceIndex ? 3.0f : 1.0f);
-    output.InstanceIndex = instanceIndex;
-    float4 fragPos = mul(mul(shaderData->view, modelMat), float4(input.Pos.xyz, 1.0));
-    output.LightVec = shaderData->lightPos.xyz - fragPos.xyz;
+    output.Pos = mul(pc.frame->projection, mul(viewModel, float4(input.Pos, 1.0)));
+    output.TextureIndex = pc.textureIndex;
+
+    float4 fragPos = mul(viewModel, float4(input.Pos, 1.0));
+    output.LightVec = pc.frame->lightPos.xyz - fragPos.xyz;
     output.ViewVec = -fragPos.xyz;
     return output;
 }
@@ -55,6 +64,6 @@ float4 main(VSOutput input)
     float3 specular = pow(max(dot(R, V), 0.0), 16.0) * 0.75;
 
     // Texture Sampling
-    float3 color = textures[NonUniformResourceIndex(input.InstanceIndex)].Sample(input.UV).rgb * input.Factor;
+    float3 color = textures[NonUniformResourceIndex(input.TextureIndex)].Sample(input.UV).rgb;
     return float4(diffuse * color.rgb + specular, 1.0);
 }
