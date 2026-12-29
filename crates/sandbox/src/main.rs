@@ -10,8 +10,9 @@ use winit::{
     window::Window,
 };
 
-use crate::scene::Scene;
+use crate::{camera::Camera, scene::Scene};
 
+mod camera;
 mod scene;
 
 struct App {
@@ -23,13 +24,15 @@ struct App {
     last_time: Instant,
     frame_count: u64,
     exit_after_frames: Option<u64>,
+    camera: Camera,
 }
 
 impl ApplicationHandler for App {
     fn resumed(&mut self, event_loop: &winit::event_loop::ActiveEventLoop) {
         let attrs = Window::default_attributes()
             .with_title("Vulfe")
-            .with_inner_size(LogicalSize::new(1280, 720));
+            .with_inner_size(LogicalSize::new(1280, 720))
+            .with_visible(false);
         let window = event_loop
             .create_window(attrs)
             .expect("Failed to crate window");
@@ -38,6 +41,7 @@ impl ApplicationHandler for App {
 
         let mut renderer = Renderer::new(ctx, size.width, size.height);
         let scene = Scene::load_demo(&mut renderer);
+        window.set_visible(true);
 
         self.window = Some(window);
         self.renderer = Some(renderer);
@@ -82,13 +86,11 @@ impl ApplicationHandler for App {
                 self.last_cursor_pos = Some((position.x, position.y));
             }
             WindowEvent::MouseWheel { delta, .. } => {
-                if let Some(scene) = &mut self.scene {
-                    let scroll_y = match delta {
-                        MouseScrollDelta::LineDelta(_, y) => y,
-                        MouseScrollDelta::PixelDelta(p) => p.y as f32 * 0.1,
-                    };
-                    scene.zoom(scroll_y * dt * 10.0);
-                }
+                let scroll_y = match delta {
+                    MouseScrollDelta::LineDelta(_, y) => y,
+                    MouseScrollDelta::PixelDelta(p) => p.y as f32 * 0.1,
+                };
+                self.camera.position.z += scroll_y * dt * 10.0;
             }
             WindowEvent::KeyboardInput { event, .. } if event.state == ElementState::Pressed => {
                 match event.logical_key.as_ref() {
@@ -111,10 +113,30 @@ impl ApplicationHandler for App {
                     (&self.window, &mut self.renderer, &self.scene)
                 {
                     let size = window.inner_size();
+                    if size.width == 0 || size.height == 0 {
+                        return;
+                    }
+
+                    if size.width == 0 || size.height == 0 {
+                        return;
+                    }
+
+                    if size.width == 0 || size.height == 0 {
+                        return;
+                    }
+
+                    if size.width == 0 || size.height == 0 {
+                        return;
+                    }
+
+                    let aspect = size.width as f32 / size.height as f32;
+                    let projection = self.camera.projection_matrix(aspect);
+
                     renderer.render_frame(
                         size.width,
                         size.height,
-                        scene.view_matrix(),
+                        self.camera.view_matrix(),
+                        projection,
                         &scene.draw_list(),
                     );
                     self.frame_count += 1;
@@ -150,6 +172,8 @@ fn main() {
     let event_loop = EventLoop::new().expect("Failed to crate event loop");
     event_loop.set_control_flow(winit::event_loop::ControlFlow::Poll);
 
+    let camera = Camera::default();
+
     let mut app = App {
         window: None,
         renderer: None,
@@ -159,6 +183,7 @@ fn main() {
         last_time: Instant::now(),
         frame_count: 0,
         exit_after_frames,
+        camera,
     };
 
     event_loop.run_app(&mut app).expect("Event loop error");

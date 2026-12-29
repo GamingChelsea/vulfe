@@ -10,7 +10,6 @@ struct SceneObject {
 
 pub struct Scene {
     objects: Vec<SceneObject>,
-    cam_pos: Vec3,
     selected: usize,
 }
 
@@ -42,7 +41,6 @@ impl Scene {
 
         Self {
             objects,
-            cam_pos: Vec3::new(0.0, 0.0, -6.0),
             selected: 3,
         }
     }
@@ -54,10 +52,6 @@ impl Scene {
         }
     }
 
-    pub fn zoom(&mut self, delta: f32) {
-        self.cam_pos.z += delta;
-    }
-
     pub fn select_next(&mut self) {
         let count = self.objects.len().max(1);
         self.selected = (self.selected + 1) % count;
@@ -66,10 +60,6 @@ impl Scene {
     pub fn select_prev(&mut self) {
         let count = self.objects.len().max(1);
         self.selected = (self.selected + count - 1) % count;
-    }
-
-    pub fn view_matrix(&self) -> Mat4 {
-        Mat4::from_translation(self.cam_pos)
     }
 
     pub fn draw_list(&self) -> Vec<DrawItem> {

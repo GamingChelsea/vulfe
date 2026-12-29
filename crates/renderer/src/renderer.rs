@@ -164,7 +164,14 @@ impl Renderer {
         &self.models[handle.0].parts
     }
 
-    pub fn render_frame(&mut self, width: u32, height: u32, view: Mat4, draw_list: &[DrawItem]) {
+    pub fn render_frame(
+        &mut self,
+        width: u32,
+        height: u32,
+        view: Mat4,
+        projection: Mat4,
+        draw_list: &[DrawItem],
+    ) {
         if width == 0 || height == 0 {
             return;
         }
@@ -205,10 +212,6 @@ impl Renderer {
         unsafe {
             self.ctx.device.reset_fences(&[self.fences[fi]]).unwrap();
         }
-
-        let aspect = self.swapchain.extent.width as f32 / self.swapchain.extent.height as f32;
-        let mut projection = Mat4::perspective_rh(45_f32.to_radians(), aspect, 0.1, 32.0);
-        projection.y_axis.y *= -1.0;
 
         let frame_data = FrameData {
             projection,
@@ -291,7 +294,7 @@ impl Renderer {
                 .store_op(vk::AttachmentStoreOp::DONT_CARE)
                 .clear_value(vk::ClearValue {
                     depth_stencil: vk::ClearDepthStencilValue {
-                        depth: 1.0,
+                        depth: 0.0,
                         stencil: 0,
                     },
                 });
